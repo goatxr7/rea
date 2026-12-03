@@ -1,6 +1,6 @@
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { z } from "zod";
-import { evidenceSubjectIdentity } from "../evidence.js";
+import { evidenceTargetIdentity } from "../evidence.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
@@ -12,12 +12,15 @@ import {
 } from "../native/nativeObservation.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import {
+  analysisViewInputError,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import {
   pageViewCoverage,
   unavailableViewCoverage,
@@ -31,7 +34,7 @@ import {
 import { projectNativeGraphRows } from "./nativeGraphView.js";
 
 /** What an address page leaves in the complete parent, when recorded. */
-export const XREFS_ADDRESS_PAGE_LIMITATION =
+const XREFS_ADDRESS_PAGE_LIMITATION =
   "This page contains source addresses only, not reference kinds or provenance. Retrieve or export the complete parent Evidence for any additional provider details it recorded.";
 
 const readAddresses = createAnalysisViewResultReader(nativeAddressListSchema);
@@ -255,28 +258,17 @@ const contextRows = (
 /** Select recorded native facts without repeating provider profiles or complete caveat inventories. */
 export const projectNativeObservationView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "native-observation" &&
-    view.kind !== "native-context"
-  )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Use summary, native-observation or native-context with this source.",
-        },
-      ]),
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof nativeObservationViewRequestSchema>
     | z.output<typeof nativeContextViewRequestSchema>
-  >(view, "summary", "native-observation", "native-context");
+  >(admitted, "summary", "native-observation", "native-context");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Use summary, native-observation or native-context with this source.",
+    );
   const source = readSource(parent);
   if (!source.ok) return source;
   const context = readContext(parent, source.value);
@@ -286,7 +278,7 @@ export const projectNativeObservationView = (
     digest: digestCanonicalValue(
       {
         ...context.value,
-        subject: evidenceSubjectIdentity(context.value.subject),
+        subject: evidenceTargetIdentity(context.value),
       },
       "Native source context",
     ),

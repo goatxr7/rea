@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { fileURLToPath } from "node:url";
+import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -12,7 +13,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { apiContractSchema } from "../../../src/domain/apiContract/apiContract.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 
 type McpCall = Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
 const fixture = new URL(
@@ -131,7 +132,7 @@ const checkCliPublication = async (
   },
 ) => {
   const { root, path, parent, summary, selected } = context;
-  const run = cli.sharedCliRun?.bind(cli) ?? cli.run.bind(cli);
+  const run = cli.run.bind(cli);
   const complete = await run({
     arguments: ["inspect-api-contract", path, "--json"],
   });
@@ -228,16 +229,17 @@ cliTest(
     );
     await writeFile(path, bytes);
     const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_INPUT_SCHEMA_PROFILE: "full",
       REA_MCP_TOOL_FAMILIES: "application,session",
     });
     const schemas = await advertisedMcpToolSchemas(
       client,
       "inspect_api_contract",
     );
-    expect(schemas.ajv.validate(schemas.inputSchema, { path })).toBe(true);
+    expect(schemas.ajv.validate(schemas.canonicalInputSchema, { path })).toBe(
+      true,
+    );
     expect(
-      schemas.ajv.validate(schemas.inputSchema, {
+      schemas.ajv.validate(schemas.canonicalInputSchema, {
         path,
         view: {
           kind: "api-contract",
@@ -395,7 +397,7 @@ cliTest(
       coverage: { total: 3 },
       source_coverage: { status: "partial" },
     });
-    const run = cli.sharedCliRun?.bind(cli) ?? cli.run.bind(cli);
+    const run = cli.run.bind(cli);
     const cliResult = await run({
       arguments: ["inspect-api-contract", path, "--json"],
     });
@@ -442,7 +444,7 @@ cliTest(
       details: { partial_observation: snapshot },
     });
     expect(JSON.stringify(response)).not.toContain("u:p@h");
-    const run = cli.sharedCliRun?.bind(cli) ?? cli.run.bind(cli);
+    const run = cli.run.bind(cli);
     const result = await run({
       arguments: ["inspect-api-contract", path, "--json"],
     });
@@ -455,3 +457,20 @@ cliTest(
     expect(await readFile(path, "utf8")).toBe(bytes);
   },
 );
+
+it("reports only the invalid field when format is omitted through MCP", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "application",
+  });
+  const response = await call("inspect_api_contract", {
+    path: fileURLToPath(fixture),
+    detail: "bogus",
+  });
+  expect(parseMcpToolError(response).error.details?.issues).toEqual([
+    {
+      path: ["detail"],
+      reason: "invalid_value",
+      expected: ["summary", "complete"],
+    },
+  ]);
+});
